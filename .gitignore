@@ -1,3 +1,3 @@
-*.pdf
+data/*.*
 chat_history/*.*
 faiss_index/*.*

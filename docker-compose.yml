@@ -8,7 +8,7 @@ services:
       - ./data:/app/data
       - ./models:/app/models
       - ./chat_history:/app/chat_history
-      - ./faiss_index:/app/faiss_index  # Add this line for persistent FAISS index
+      - ./faiss_index:/app/faiss_index
     environment:
       - OLLAMA_HOST=http://ollama:11434
     depends_on:

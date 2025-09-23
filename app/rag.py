@@ -243,12 +243,19 @@ class RAGPipeline:
             
             # Extract documents and sources
             docs = [doc for doc, score in docs_and_scores]
-            sources = list(set([doc.metadata.get('source', 'Unknown') for doc in docs]))
+            # Filter out system/dummy documents
+            valid_docs = [doc for doc in docs if doc.metadata.get('source') != 'system']
+            sources = list(set([doc.metadata.get('source', 'Unknown') for doc in valid_docs]))
             
-            # Combine context
-            context = "\n".join([doc.page_content for doc in docs])
+            # Combine context only from valid documents
+            context = "\n".join([doc.page_content for doc in valid_docs])
             
-            return context, sources
+            # Only return sources if we actually found relevant documents (excluding system)
+            if context.strip() and sources and any(source != "Unknown" and source != "system" for source in sources):
+                actual_sources = [source for source in sources if source != "Unknown" and source != "system"]
+                return context, actual_sources
+            else:
+                return context, []  # Return empty sources if no actual documents found
         except Exception as e:
             print(f"Error in similarity search: {e}")
             return "", []
