@@ -25,9 +25,9 @@ if 'chat_history' not in st.session_state:
     st.session_state.chat_history = ChatHistory()
 
 # Streamlit UI
-st.set_page_config(page_title="Qwen3 RAG Chatbot", page_icon="🤖")
-st.title("🤖 Qwen3 RAG Chatbot")
-st.caption("Powered by Qwen3 4B Instruct model with 256k context | FAISS RAG")
+st.set_page_config(page_title="RAG Chatbot", page_icon="🤖")
+st.title("🤖 RAG Chatbot")
+st.caption("Powered by Qwen3 4B Instruct model with 128k context | FAISS RAG")
 
 # Sidebar for document upload
 with st.sidebar:
@@ -100,8 +100,8 @@ if prompt := st.chat_input("Ask something..."):
                 ],
                 stream=True,
                 options={
-                    "num_ctx": 32768,  # Set context window to 32K (adjust as needed)
-                    "temperature": 0.7,
+                    "num_ctx": 131072,
+                    "temperature": 0.3,
                     "repeat_penalty": 1.1
                 }
             )

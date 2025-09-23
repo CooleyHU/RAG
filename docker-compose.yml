@@ -7,6 +7,8 @@ services:
     volumes:
       - ./data:/app/data
       - ./models:/app/models
+      - ./chat_history:/app/chat_history
+      - ./faiss_index:/app/faiss_index  # Add this line for persistent FAISS index
     environment:
       - OLLAMA_HOST=http://ollama:11434
     depends_on:
@@ -29,6 +31,9 @@ services:
               capabilities: [gpu]
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
+      - OLLAMA_KV_CACHE_QUANTIZATION=true
+      - OLLAMA_KV_CACHE_TYPE="q4_0"
+      - OLLAMA_FLASH_ATTENTION=true
     networks:
       - rag-network
 

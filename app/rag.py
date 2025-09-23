@@ -9,12 +9,14 @@ from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain.docstore.document import Document
 
 class RAGPipeline:
-    def __init__(self, data_path="./data"):
+    def __init__(self, data_path="./data", index_path="/app/faiss_index"):
         self.data_path = data_path
+        self.index_path = index_path
         # Create data directory if it doesn't exist
         os.makedirs(self.data_path, exist_ok=True)
+        os.makedirs(os.path.dirname(self.index_path), exist_ok=True)
         
-        # Configure Ollama connection with larger context
+        # Configure Ollama connection
         ollama_host = os.environ.get('OLLAMA_HOST', 'http://ollama:11434')
         self.embeddings = OllamaEmbeddings(
             model="nomic-embed-text",
@@ -23,25 +25,32 @@ class RAGPipeline:
         
         # Increase chunk size for larger context window
         self.text_splitter = RecursiveCharacterTextSplitter(
-            chunk_size=2000,  # Increased from 1000
-            chunk_overlap=400   # Increased from 200
+            chunk_size=2000,
+            chunk_overlap=400
         )
         self.vectorstore = None
-        self.doc_metadata = {}  # Store document metadata
-        self.metadata_file = "doc_metadata.json"
+        self.doc_metadata = {}
+        self.metadata_file = "/app/chat_history/doc_metadata.json"
+        os.makedirs(os.path.dirname(self.metadata_file), exist_ok=True)
         self.load_metadata()
         self.load_documents()
 
     def load_metadata(self):
         """Load document metadata from file"""
         if os.path.exists(self.metadata_file):
-            with open(self.metadata_file, 'r') as f:
-                self.doc_metadata = json.load(f)
+            try:
+                with open(self.metadata_file, 'r') as f:
+                    self.doc_metadata = json.load(f)
+            except:
+                self.doc_metadata = {}
 
     def save_metadata(self):
         """Save document metadata to file"""
-        with open(self.metadata_file, 'w') as f:
-            json.dump(self.doc_metadata, f)
+        try:
+            with open(self.metadata_file, 'w') as f:
+                json.dump(self.doc_metadata, f)
+        except Exception as e:
+            print(f"Error saving meta {e}")
 
     def get_file_hash(self, file_path):
         """Generate hash for file content"""
@@ -59,6 +68,37 @@ class RAGPipeline:
         # Ensure data directory exists
         os.makedirs(self.data_path, exist_ok=True)
         
+        # Try to load existing vectorstore, handle missing/corrupted index gracefully
+        if os.path.exists(self.index_path) and os.path.isdir(self.index_path):
+            index_files_exist = (
+                os.path.exists(os.path.join(self.index_path, "index.faiss")) and
+                os.path.exists(os.path.join(self.index_path, "index.pkl"))
+            )
+            
+            if index_files_exist:
+                try:
+                    self.vectorstore = FAISS.load_local(self.index_path, self.embeddings, allow_dangerous_deserialization=True)
+                    print("Loaded existing FAISS index")
+                except Exception as e:
+                    print(f"Failed to load existing FAISS index, will recreate: {e}")
+                    # Remove corrupted index
+                    import shutil
+                    try:
+                        shutil.rmtree(self.index_path)
+                        os.makedirs(self.index_path, exist_ok=True)
+                    except:
+                        pass  # Ignore errors during cleanup
+            else:
+                print("FAISS index files missing, will recreate")
+                # Remove incomplete index directory
+                import shutil
+                try:
+                    shutil.rmtree(self.index_path)
+                    os.makedirs(self.index_path, exist_ok=True)
+                except:
+                    pass
+        
+        # Process documents
         for file in os.listdir(self.data_path):
             file_path = os.path.join(self.data_path, file)
             if not os.path.isfile(file_path):
@@ -67,7 +107,7 @@ class RAGPipeline:
             try:
                 # Check if file has been processed before
                 file_hash = self.get_file_hash(file_path)
-                if file_hash in self.doc_metadata and os.path.exists("faiss_index"):
+                if file_hash in self.doc_metadata and self.vectorstore is not None:
                     continue  # Skip if already processed
                 
                 # Process new or modified file
@@ -102,19 +142,31 @@ class RAGPipeline:
         # Create or update vectorstore
         if documents:
             split_docs = self.text_splitter.split_documents(documents)
-            if os.path.exists("faiss_index") and not updated:
-                # Load existing index
-                self.vectorstore = FAISS.load_local("faiss_index", self.embeddings, allow_dangerous_deserialization=True)
+            if self.vectorstore:
                 self.vectorstore.add_documents(split_docs)
             else:
-                # Create new index
                 self.vectorstore = FAISS.from_documents(split_docs, self.embeddings)
             
             # Save index
-            self.vectorstore.save_local("faiss_index")
-        elif os.path.exists("faiss_index"):
-            # Load existing index if no new documents
-            self.vectorstore = FAISS.load_local("faiss_index", self.embeddings, allow_dangerous_deserialization=True)
+            self.vectorstore.save_local(self.index_path)
+            print("Saved FAISS index")
+        elif not self.vectorstore and os.path.exists(self.index_path):
+            # Try to load existing index one more time
+            try:
+                self.vectorstore = FAISS.load_local(self.index_path, self.embeddings, allow_dangerous_deserialization=True)
+                print("Loaded existing FAISS index on second attempt")
+            except:
+                # Create empty index if nothing exists
+                dummy_doc = Document(page_content="Initial document", metadata={"source": "system"})
+                self.vectorstore = FAISS.from_documents([dummy_doc], self.embeddings)
+                self.vectorstore.save_local(self.index_path)
+                print("Created new empty FAISS index")
+        elif not self.vectorstore:
+            # Create empty index if no documents and no existing index
+            dummy_doc = Document(page_content="Initial document", metadata={"source": "system"})
+            self.vectorstore = FAISS.from_documents([dummy_doc], self.embeddings)
+            self.vectorstore.save_local(self.index_path)
+            print("Created new empty FAISS index")
 
     def add_document(self, file_path):
         """Add a new document to the vectorstore"""
@@ -171,7 +223,7 @@ class RAGPipeline:
                 'path': file_path
             }
             self.save_metadata()
-            self.vectorstore.save_local("faiss_index")
+            self.vectorstore.save_local(self.index_path)
             
             print(f"Successfully added document: {filename}")
             return True
@@ -180,19 +232,23 @@ class RAGPipeline:
             traceback.print_exc()
             return False
 
-    def get_context_with_sources(self, query, k=6):  # Increased from 4
+    def get_context_with_sources(self, query, k=6):
         """Get context with source information"""
         if not self.vectorstore:
             return "", []
         
-        # Perform similarity search with scores
-        docs_and_scores = self.vectorstore.similarity_search_with_score(query, k=k)
-        
-        # Extract documents and sources
-        docs = [doc for doc, score in docs_and_scores]
-        sources = list(set([doc.metadata.get('source', 'Unknown') for doc in docs]))
-        
-        # Combine context
-        context = "\n".join([doc.page_content for doc in docs])
-        
-        return context, sources
+        try:
+            # Perform similarity search with scores
+            docs_and_scores = self.vectorstore.similarity_search_with_score(query, k=k)
+            
+            # Extract documents and sources
+            docs = [doc for doc, score in docs_and_scores]
+            sources = list(set([doc.metadata.get('source', 'Unknown') for doc in docs]))
+            
+            # Combine context
+            context = "\n".join([doc.page_content for doc in docs])
+            
+            return context, sources
+        except Exception as e:
+            print(f"Error in similarity search: {e}")
+            return "", []
